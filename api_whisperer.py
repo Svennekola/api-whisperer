@@ -22,6 +22,7 @@ Only use this tool against systems you are allowed to test!
 
 import argparse
 import ast
+import ipaddress
 import json
 import operator
 import os
@@ -244,12 +245,21 @@ def dig(data, path):
     return cur
 
 
+def _url_host(host):
+    try:
+        if ipaddress.ip_address(host).version == 6:
+            return f"[{host}]"
+    except ValueError:
+        pass
+    return host
+
+
 def build_url(args, path):
     if path.startswith("http://") or path.startswith("https://"):
         return path
     if not path.startswith("/"):
         path = "/" + path
-    return f"{args.scheme}://{args.host}:{args.port}{path}"
+    return f"{args.scheme}://{_url_host(args.host)}:{args.port}{path}"
 
 
 # ---------------------------------------------------------------- CLI
@@ -354,7 +364,7 @@ def do_request(session, *, method, url, headers=None, params=None,
 
 def explain_connection_error(args):
     print()
-    print(red(f"Could not connect to {args.scheme}://{args.host}:{args.port}"))
+    print(red(f"Could not connect to {args.scheme}://{_url_host(args.host)}:{args.port}"))
     print("Possible causes:")
     print("  * is the target reachable from your network?")
     print("  * are the host and port correct?")
@@ -783,7 +793,7 @@ Flags (FLAG{...}) are detected automatically.
 def repl(args, session, transcript, verbose):
     """Interactive mode: test requests by hand with variable memory."""
     vars = {"host": args.host, "port": args.port, "scheme": args.scheme}
-    print(dim(f"Interactive mode against {args.scheme}://{args.host}:{args.port} "
+    print(dim(f"Interactive mode against {args.scheme}://{_url_host(args.host)}:{args.port} "
               "- type 'help' for commands."))
     while True:
         try:
@@ -944,20 +954,47 @@ def print_banner():
     print()
 
 
+def _parsed_port(host, parsed):
+    try:
+        return parsed.port
+    except ValueError:
+        raise ToolError(f"invalid port in host '{host}'")
+
+
 def normalize_target(args):
-    """Fills in scheme/port; accepts 'ip', 'ip:port', 'https://ip[:port]'."""
-    if args.host and (args.host.startswith("http://") or args.host.startswith("https://")):
-        parsed = urlparse(args.host)
+    """Fills in scheme/port; accepts 'ip', 'ip:port', 'https://ip[:port]', '[::1]:port'."""
+    if getattr(args, "_port_defaulted", False):
+        args.port = None  # discard the previous default, the host may have changed
+    explicit_port = args.port is not None
+    host = args.host
+    if host and (host.startswith("http://") or host.startswith("https://")):
+        parsed = urlparse(host)
         args.scheme = parsed.scheme
-        args.host = parsed.hostname or args.host
-        if parsed.port:
-            args.port = parsed.port
-    elif args.host and ":" in args.host and not args.host.startswith("["):
-        host, _, port = args.host.rpartition(":")
-        if host and port.isdigit():
-            args.host, args.port = host, int(port)
+        args.host = parsed.hostname or host
+        port = _parsed_port(host, parsed)
+        if port and not explicit_port:
+            args.port = port
+    elif host and host.startswith("["):
+        parsed = urlparse("//" + host)
+        if parsed.hostname:
+            args.host = parsed.hostname
+            port = _parsed_port(host, parsed)
+            if port and not explicit_port:
+                args.port = port
+    elif host and ":" in host:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            host_part, _, port = host.rpartition(":")
+            if host_part and port.isdigit():
+                args.host = host_part
+                if not explicit_port:
+                    args.port = int(port)
     if args.port is None:
         args.port = 443 if args.scheme == "https" else 80
+        args._port_defaulted = True
+    else:
+        args._port_defaulted = False
 
 
 def main(argv=None):
@@ -965,18 +1002,32 @@ def main(argv=None):
     if args.version:
         print(f"API Whisperer v{__version__}")
         return 0
-    normalize_target(args)
     args.verify = not args.insecure
 
     set_color(sys.__stdout__.isatty() and not args.no_color)
     print_banner()
+
+    if not args.host:
+        try:
+            raw = input("Enter host (e.g. target-ip or target-ip:8000): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return 130
+        if not raw:
+            print(red("Error: no host given"))
+            return 1
+        args.host = raw
+    try:
+        normalize_target(args)
+    except ToolError as e:
+        print(red(f"Error: {e}"))
+        return 1
 
     transcript = None
     if not args.no_log:
         log_path = args.log_file or \
             f"whisperer_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
         cmdline = " ".join(sys.argv)
-        target = f"{args.scheme}://{args.host}:{args.port}"
+        target = f"{args.scheme}://{_url_host(args.host)}:{args.port}"
         transcript = Transcript(log_path, cmdline, target)
         sys.stdout = transcript
         print(dim(f"Log file: {log_path} (disable with --no-log)"))
@@ -994,21 +1045,13 @@ def main(argv=None):
     verbose = args.verbose
     flags = []
     try:
-        if not args.host:
-            try:
-                raw = input("Enter host (e.g. target-ip or target-ip:8000): ").strip()
-            except (EOFError, KeyboardInterrupt):
-                return 130
-            if not raw:
-                raise ToolError("no host given")
-            normalize_target(args)
         if args.header:
             for h in args.header:
                 if ":" not in h:
                     raise ToolError(f"--header should be 'Key: Value' (got: {h})")
                 k, _, v = h.partition(":")
                 session.headers[k.strip()] = v.strip()
-        print(bold("Target: ") + f"{args.scheme}://{args.host}:{args.port}")
+        print(bold("Target: ") + f"{args.scheme}://{_url_host(args.host)}:{args.port}")
 
         if args.swagger:
             spec_url, spec = fetch_swagger(args, session, transcript, args.swagger)
@@ -1030,7 +1073,7 @@ def main(argv=None):
             return 0 if flags else 1
         return 0
     except requests.exceptions.Timeout:
-        print(red(f"\nTimeout against {args.scheme}://{args.host}:{args.port}."))
+        print(red(f"\nTimeout against {args.scheme}://{_url_host(args.host)}:{args.port}."))
         print(dim("Raise --timeout or check that the server responds."))
         return 1
     except requests.exceptions.ConnectionError:
