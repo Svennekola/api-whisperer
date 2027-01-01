@@ -1,0 +1,44 @@
+{
+  "description": "Example chain against a typical multi-step API: register, fetch pieces, compute the answer and claim the flag. Adapt the paths/headers to what the probe mode shows for your target API.",
+  "vars": {
+    "team": "demo"
+  },
+  "steps": [
+    {
+      "name": "start",
+      "method": "GET",
+      "path": "/"
+    },
+    {
+      "name": "register",
+      "method": "POST",
+      "path": "/register",
+      "json": { "team": "{team}" },
+      "extract": { "token": "token", "challenge_id": "challenge_id" }
+    },
+    {
+      "name": "status",
+      "method": "GET",
+      "path": "/status",
+      "headers": { "X-Token": "{token}" },
+      "extract": { "alpha": "pieces.ALPHA", "beta": "pieces.BETA" }
+    },
+    {
+      "name": "challenge",
+      "method": "GET",
+      "path": "/challenge/{challenge_id}",
+      "headers": { "X-Token": "{token}" }
+    },
+    {
+      "name": "compute",
+      "set": { "answer": "{{ alpha + beta }}" }
+    },
+    {
+      "name": "claim",
+      "method": "POST",
+      "path": "/claim",
+      "headers": { "X-Token": "{token}" },
+      "json": { "answer": "{{ answer }}" }
+    }
+  ]
+}

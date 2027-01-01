@@ -1,0 +1,10 @@
+# loggfiler som verktyget skriver
+whisperer_*.log
+
+# python
+__pycache__/
+*.pyc
+
+# virtuell miljo
+.venv/
+venv/
