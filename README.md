@@ -70,7 +70,7 @@ GETs a list of common endpoints (`/`, `/help`, `/register`, `/status`,
 `/openapi.json`, and so on) and writes a summary:
 
 ```
-  [200] /            json  {"service": "relay-api", "message": "Welcome!"...
+  [200] /            json  {"service": "example-api", "message": "Welcome!"...
   [405] /register    json  {"error": "use POST /register"}  <- exists! try POST/another method
   [404] /admin       json  {"error": "not found"}
 ```
@@ -87,7 +87,7 @@ prints something like:
 
 ```
 OpenAPI/Swagger spec found: http://<ip>:<port>/openapi.json
-  relay-api  1.0.0  -  4 operations
+  example-api  1.0.0  -  4 operations
   POST   /register                    body
   GET    /status                      header:X-Token
   GET    /challenge/{challenge_id}    path:challenge_id header:X-Token
